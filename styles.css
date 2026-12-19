@@ -247,6 +247,50 @@ h3 { font-family: var(--serif); font-weight: 600; font-size: calc(2.3 * var(--u)
 .sz i { display: block; border-radius: 50%; background: #7d7077; }
 .sz.on { background: #f3e9e3; }
 
+
+/* ---------- Stickers ---------- */
+.stickers { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.stk {
+  position: absolute; pointer-events: auto; touch-action: none; cursor: grab;
+  filter: drop-shadow(1.6px 0 0 #fff) drop-shadow(-1.6px 0 0 #fff) drop-shadow(0 1.6px 0 #fff) drop-shadow(0 -1.6px 0 #fff) drop-shadow(0 2px 2.5px rgba(90,60,60,.22));
+}
+.stk > svg { display: block; width: 100%; height: auto; pointer-events: none; }
+.stk.washi { filter: drop-shadow(0 1px 1.5px rgba(90,60,60,.15)); }
+.stk.postit {
+  aspect-ratio: 1; border-radius: 2px 2px 3px 14px; padding: 1.4em .75em .65em; display: flex;
+  filter: none; box-shadow: 0 8px 12px -8px rgba(80,50,50,.35), inset 0 -10px 18px -14px rgba(0,0,0,.12);
+}
+.postit textarea {
+  width: 100%; height: 100%; border: 0; background: transparent; resize: none; outline: none; padding: 0;
+  font-family: var(--hand); font-size: inherit; line-height: 1.15; flex: 1; min-width: 0; color: #5b4a52; touch-action: manipulation;
+}
+.postit textarea::placeholder { color: rgba(91,74,82,.35); }
+.postit .tape { position: absolute; top: -6%; left: 30%; width: 40%; height: 13%; background: rgba(255,255,255,.6); transform: rotate(-3deg); box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.stk.sel { outline: 1.5px dashed #c99f98; outline-offset: 5px; }
+.stk-del, .stk-knob {
+  display: none; position: absolute; width: 28px; height: 28px; border-radius: 50%; background: #fff; color: var(--ink);
+  box-shadow: 0 2px 6px rgba(0,0,0,.2); place-items: center; font-size: 16px; line-height: 1; z-index: 2;
+}
+.stk.sel .stk-del { display: grid; top: -18px; right: -18px; }
+.stk.sel .stk-knob { display: grid; bottom: -18px; right: -18px; touch-action: none; cursor: nwse-resize; }
+.stk-knob svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.tray {
+  position: fixed; z-index: 30; left: 50%; top: calc(var(--top) + 54px); transform: translateX(-50%);
+  width: min(600px, 94vw); max-height: min(72vh, 640px); overflow-y: auto; scrollbar-width: none;
+  background: var(--paper); border-radius: 22px; padding: 14px 18px 18px;
+  box-shadow: 0 24px 50px -18px rgba(60,30,30,.45), 0 0 0 1px rgba(0,0,0,.04);
+}
+.tray[hidden] { display: none; }
+.tray h4 { margin: 10px 2px 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-soft); display: flex; justify-content: space-between; }
+.tray h4 span { text-transform: none; letter-spacing: 0; font-family: var(--hand); font-size: 16px; font-weight: 500; }
+.tray-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 8px; }
+.tray-grid.wide { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+.tray-grid button { border-radius: 14px; padding: 7px; background: var(--paper-2); display: grid; place-items: center; min-height: 62px; }
+.tray-grid button:active { background: var(--blush); transform: scale(.95); }
+.tray-grid button svg { width: 100%; height: auto; max-height: 48px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.12)); }
+.tray-grid .pi { width: 42px; height: 42px; border-radius: 2px 2px 3px 10px; box-shadow: 0 4px 6px -4px rgba(0,0,0,.3); }
+
 /* ---------- Toast + dialog ---------- */
 .toast {
   position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); opacity: 0; pointer-events: none;

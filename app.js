@@ -117,6 +117,7 @@
     else c.innerHTML = dayView(parseYmd(view.key));
     renderTabs();
     ink.load(inkKey());
+    stickers.load(inkKey());
   }
   window.addEventListener('hashchange', render);
 
@@ -387,39 +388,43 @@
       }
       redraw();
     }
-    function drawStroke(ctx, s) {
-      const p = s.p, n = p.length / 3;
-      if (!n) return;
-      const sx = W * dpr / Q, sy = H * dpr / Q;
-      ctx.save();
-      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.strokeStyle = s.c; ctx.fillStyle = s.c;
-      if (s.t === 'hl') {
-        ctx.globalAlpha = 0.32;
-        ctx.globalCompositeOperation = 'multiply';
-        ctx.lineWidth = s.w * M * dpr;
-        ctx.beginPath(); ctx.moveTo(p[0] * sx, p[1] * sy);
-        for (let i = 1; i < n; i++) ctx.lineTo(p[i * 3] * sx, p[i * 3 + 1] * sy);
-        if (n === 1) ctx.lineTo(p[0] * sx + 0.1, p[1] * sy);
-        ctx.stroke();
-      } else {
-        const lw = (pr) => s.w * M * dpr * (0.45 + (pr / 100) * 1.1);
-        if (n === 1) { ctx.beginPath(); ctx.arc(p[0] * sx, p[1] * sy, lw(p[2]) / 2, 0, Math.PI * 2); ctx.fill(); }
-        // smooth with midpoints, width follows pencil pressure
-        let px = p[0] * sx, py = p[1] * sy;
-        for (let i = 1; i < n; i++) {
-          const x = p[i * 3] * sx, y = p[i * 3 + 1] * sy;
-          const mx = (px + x) / 2, my = (py + y) / 2;
-          ctx.beginPath();
-          ctx.lineWidth = lw((p[(i - 1) * 3 + 2] + p[i * 3 + 2]) / 2);
-          const prevMid = i === 1 ? [px, py] : [(p[(i - 2) * 3] * sx + px) / 2, (p[(i - 2) * 3 + 1] * sy + py) / 2];
-          ctx.moveTo(prevMid[0], prevMid[1]);
-          ctx.quadraticCurveTo(px, py, mx, my);
-          if (i === n - 1) ctx.lineTo(x, y);
-          ctx.stroke();
-          px = x; py = y;
-        }
+    // Smooth, pressure-sensitive ink drawn as one filled outline (perfect-freehand).
+    function outlinePath(pts) {
+      const n = pts.length;
+      if (n < 2) return null;
+      const avg = (a, b) => (a + b) / 2;
+      let d = `M${pts[0][0].toFixed(2)},${pts[0][1].toFixed(2)} Q`;
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[(i + 1) % n];
+        d += `${a[0].toFixed(2)},${a[1].toFixed(2)} ${avg(a[0], b[0]).toFixed(2)},${avg(a[1], b[1]).toFixed(2)} `;
       }
+      return new Path2D(d + 'Z');
+    }
+    function strokePath(s, done) {
+      const tag = `${W}x${H}@${dpr}`;
+      if (done && s._path && s._tag === tag) return s._path;
+      const p = s.p, n = p.length / 3;
+      const sx = W * dpr / Q, sy = H * dpr / Q;
+      const pts = [];
+      for (let i = 0; i < n; i++) pts.push([p[i * 3] * sx, p[i * 3 + 1] * sy, p[i * 3 + 2] / 100]);
+      if (n === 1) pts.push([pts[0][0] + 0.2, pts[0][1] + 0.2, pts[0][2]]);
+      const size = s.w * M * dpr;
+      const opts = s.t === 'hl'
+        ? { size: size, thinning: 0, smoothing: 0.6, streamline: 0.6, simulatePressure: false, last: done }
+        : { size: size * 1.6, thinning: s.pr ? 0.6 : 0.5, smoothing: 0.62, streamline: 0.42, simulatePressure: !s.pr, last: done,
+            start: { taper: 0, cap: true }, end: { taper: 0, cap: true } };
+      const path = outlinePath(window.PerfectFreehand.getStroke(pts, opts));
+      if (done) Object.defineProperties(s, { _path: { value: path, writable: true, configurable: true }, _tag: { value: tag, writable: true, configurable: true } });
+      return path;
+    }
+    function drawStroke(ctx, s, live) {
+      if (!s.p.length) return;
+      const path = strokePath(s, !live);
+      if (!path) return;
+      ctx.save();
+      ctx.fillStyle = s.c;
+      if (s.t === 'hl') { ctx.globalAlpha = 0.32; ctx.globalCompositeOperation = 'multiply'; }
+      ctx.fill(path, 'nonzero');
       ctx.restore();
     }
     function redraw() {
@@ -428,7 +433,7 @@
     }
     function drawLive() {
       lctx.clearRect(0, 0, live.width, live.height);
-      if (cur) drawStroke(lctx, cur);
+      if (cur) drawStroke(lctx, cur, true);
     }
     async function load(k) {
       flush();
@@ -459,7 +464,7 @@
       const pr = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
       return [Math.round((e.clientX - r.left) / W * Q), Math.round((e.clientY - r.top) / H * Q), Math.round(pr * 100)];
     };
-    let downTarget = null, downTime = 0, moved = 0, startPt = null, suppressClickUntil = 0, erasing = null;
+    let rafPending = false, downTarget = null, downTime = 0, moved = 0, startPt = null, suppressClickUntil = 0, erasing = null;
 
     sheet.addEventListener('pointerdown', (e) => {
       if (!wantsInk(e) || e.target.closest(NO_INK)) return;
@@ -470,7 +475,7 @@
       const pt = point(e); startPt = pt;
       if (settings.tool === 'eraser') { erasing = { before: strokes, removed: false }; eraseAt(pt); return; }
       const t = settings.tool === 'hl' ? 'hl' : 'pen';
-      cur = { t, c: settings.color, w: SIZES[t][settings.size], p: pt.slice() };
+      cur = { t, c: settings.color, w: SIZES[t][settings.size], pr: e.pointerType === 'pen', p: pt.slice() };
       drawLive();
     });
     sheet.addEventListener('pointermove', (e) => {
@@ -481,10 +486,10 @@
         moved = Math.max(moved, Math.hypot(pt[0] - startPt[0], pt[1] - startPt[1]));
         if (erasing) { eraseAt(pt); continue; }
         const L = cur.p.length;
-        if (Math.hypot(pt[0] - cur.p[L - 3], pt[1] - cur.p[L - 2]) < 4) continue;
+        if (Math.hypot(pt[0] - cur.p[L - 3], pt[1] - cur.p[L - 2]) < 2) continue;
         cur.p.push(...pt);
       }
-      if (cur) requestAnimationFrame(drawLive);
+      if (cur && !rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; drawLive(); }); }
     });
     const end = () => {
       if (!cur && !erasing) return;
@@ -537,6 +542,139 @@
     return { load, resize, undo, redo, flush };
   })();
 
+  // ---------------------------------------------------------------- stickers
+  // Finger drags a sticker; the corner knob resizes and rotates; Pencil writes on top.
+  const stickers = (() => {
+    const layer = $('#stickers'), sheet = $('#sheet'), tray = $('#tray');
+    const A = window.StickerArt;
+    let items = [], key = null, token = 0, selected = null, saveT = null, drag = null;
+    const SK = (k) => 'st:' + k;
+    const find = (id) => items.find((x) => x.id === id);
+    const elOf = (id) => layer.querySelector(`.stk[data-id="${id}"]`);
+    const KNOB = '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/></svg>';
+
+    async function load(k) {
+      flush();
+      const t = ++token;
+      key = k; items = []; selected = null; paint();
+      const data = await inkDB.get(SK(k)).catch(() => []);
+      if (t !== token) return;
+      items = data; paint();
+    }
+    function persist() { clearTimeout(saveT); saveT = setTimeout(flush, 300); }
+    function flush() {
+      if (!saveT) return;
+      clearTimeout(saveT); saveT = null;
+      if (key) inkDB.set(SK(key), items).catch(() => toast('Could not save stickers'));
+    }
+    function place(el, x) {
+      el.style.left = x.x * 100 + '%';
+      el.style.top = x.y * 100 + '%';
+      el.style.width = x.w + 'cqmin';
+      if (x.kind === 'postit') el.style.fontSize = (x.w * 0.12).toFixed(2) + 'cqmin';
+      el.style.transform = `translate(-50%, -50%) rotate(${x.r}deg)`;
+    }
+    function html(x) {
+      const ctl = `<button class="stk-del" data-noink aria-label="Remove sticker">×</button><span class="stk-knob" data-noink aria-label="Resize or rotate">${KNOB}</span>`;
+      const sel = x.id === selected ? ' sel' : '';
+      if (x.kind === 'postit') {
+        return `<div class="stk postit${sel}" data-id="${x.id}" style="background:${A.POSTITS[x.ref] || A.POSTITS[0]}"><span class="tape"></span><textarea data-noink placeholder="write…" aria-label="Sticky note">${esc(x.text || '')}</textarea>${ctl}</div>`;
+      }
+      return `<div class="stk ${x.kind}${sel}" data-id="${x.id}">${A.svg(x.kind, x.ref)}${ctl}</div>`;
+    }
+    function paint() {
+      layer.innerHTML = items.map(html).join('');
+      for (const x of items) place(elOf(x.id), x);
+    }
+    function select(id) {
+      selected = id;
+      $$('.stk', layer).forEach((el) => el.classList.toggle('sel', el.dataset.id === id));
+    }
+    function add(kind, ref) {
+      const w = { postit: 20, washi: 30, label: 18, art: 11 }[kind];
+      const x = { id: uid(), kind, ref, x: 0.5 + (Math.random() - 0.5) * 0.1, y: 0.45 + (Math.random() - 0.5) * 0.1, w, r: Math.round((Math.random() - 0.5) * (kind === 'postit' ? 8 : 14)), text: '' };
+      items.push(x); selected = x.id; paint(); persist();
+    }
+
+    layer.addEventListener('pointerdown', (e) => {
+      const el = e.target.closest('.stk'); if (!el) return;
+      const knob = e.target.closest('.stk-knob');
+      if (e.target.closest('.stk-del')) return;                  // handled by click
+      if (e.target.closest('textarea')) { select(el.dataset.id); return; } // type / Scribble
+      if (e.pointerType === 'pen' && !knob) return;              // Pencil writes over stickers
+      e.stopPropagation(); e.preventDefault();
+      const x = find(el.dataset.id); if (!x) return;
+      // bring to front
+      items = items.filter((i) => i !== x).concat(x); layer.appendChild(el);
+      select(x.id);
+      const r = sheet.getBoundingClientRect();
+      const cx = r.left + x.x * r.width, cy = r.top + x.y * r.height;
+      drag = { x, el, id: e.pointerId, knob: !!knob, sx: e.clientX, sy: e.clientY, x0: x.x, y0: x.y, w0: x.w, r0: x.r, cx, cy,
+        d0: Math.hypot(e.clientX - cx, e.clientY - cy) || 1, a0: Math.atan2(e.clientY - cy, e.clientX - cx), W: r.width, H: r.height };
+      try { layer.setPointerCapture(e.pointerId); } catch {}
+    });
+    layer.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const x = drag.x;
+      if (drag.knob) {
+        const d = Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy);
+        const a = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
+        x.w = Math.max(4, Math.min(95, drag.w0 * d / drag.d0));
+        x.r = Math.round(drag.r0 + (a - drag.a0) * 180 / Math.PI);
+      } else {
+        x.x = Math.max(0, Math.min(1, drag.x0 + (e.clientX - drag.sx) / drag.W));
+        x.y = Math.max(0, Math.min(1, drag.y0 + (e.clientY - drag.sy) / drag.H));
+      }
+      place(drag.el, x);
+    });
+    const endDrag = (e) => { if (drag && e.pointerId === drag.id) { drag = null; persist(); } };
+    layer.addEventListener('pointerup', endDrag);
+    layer.addEventListener('pointercancel', endDrag);
+    layer.addEventListener('click', (e) => {
+      const del = e.target.closest('.stk-del'); if (!del) return;
+      const id = del.closest('.stk').dataset.id;
+      items = items.filter((x) => x.id !== id); selected = null; paint(); persist();
+    });
+    layer.addEventListener('input', (e) => {
+      const el = e.target.closest('.stk'); const x = el && find(el.dataset.id);
+      if (x) { x.text = e.target.value; persist(); }
+    });
+    // Tap anywhere else to put the sticker down.
+    sheet.addEventListener('pointerdown', (e) => { if (selected && !e.target.closest('.stk')) select(null); }, true);
+
+    // --- the sticker drawer
+    function buildTray() {
+      const art = Object.keys(A.ART).map((k) => `<button data-kind="art" data-ref="${k}" aria-label="${k} sticker">${A.svg('art', k)}</button>`).join('');
+      const labels = A.LABELS.map((l, i) => `<button data-kind="label" data-ref="${i}" aria-label="${esc(l[0])}">${A.svg('label', i)}</button>`).join('');
+      const pis = A.POSTITS.map((c, i) => `<button data-kind="postit" data-ref="${i}" aria-label="Sticky note"><span class="pi" style="background:${c}"></span></button>`).join('');
+      const washi = A.WASHI_SET.map((w, i) => `<button data-kind="washi" data-ref="${i}" aria-label="Washi tape">${A.svg('washi', i)}</button>`).join('');
+      tray.innerHTML = `
+        <h4>Stickers <span>tap one to stick it on ♡</span></h4><div class="tray-grid">${art}</div>
+        <h4>Words</h4><div class="tray-grid wide">${labels}</div>
+        <h4>Sticky notes <span>type or write on them</span></h4><div class="tray-grid">${pis}</div>
+        <h4>Washi tape</h4><div class="tray-grid wide">${washi}</div>`;
+    }
+    function toggleTray(open) {
+      if (open === undefined) open = tray.hidden;
+      if (open && !tray.innerHTML) buildTray();
+      tray.hidden = !open;
+      $('#sticker-btn').setAttribute('aria-expanded', open);
+      $('#sticker-btn').classList.toggle('on', open);
+    }
+    tray.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-kind]'); if (!b) return;
+      const ref = b.dataset.kind === 'art' ? b.dataset.ref : +b.dataset.ref;
+      add(b.dataset.kind, ref); toggleTray(false);
+      toast('Drag it with your finger · twist the corner to resize ✿');
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!tray.hidden && !e.target.closest('#tray, #sticker-btn')) toggleTray(false);
+    }, true);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+    return { load, flush, toggleTray };
+  })();
+
   // ---------------------------------------------------------------- toolbar
   const COLORS = ['#3d3540', '#c97b84', '#7f9e6f', '#6d8fb3', '#9b84c4', '#e0b44c'];
   function renderToolbar() {
@@ -554,6 +692,7 @@
     else if (b.id === 'redo') return ink.redo();
     else if (b.id === 'finger') { settings.fingerDraw = !settings.fingerDraw; toast(settings.fingerDraw ? 'Finger draws now ✎ (scroll is paused)' : 'Finger taps & scrolls · Pencil draws'); }
     else if (b.id === 'settings-btn') return openSettings();
+    else if (b.id === 'sticker-btn') return stickers.toggleTray();
     saveSettings(); renderToolbar();
   });
 
@@ -714,6 +853,7 @@
     const keys = await inkDB.keys();
     const inkData = {};
     for (const k of keys) inkData[k] = await inkDB.get(k);
+    stickers.flush();
     const data = { app: 'binder-planner', version: 1, savedAt: new Date().toISOString(), tasks, devotion, settings, ink: inkData };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const name = `planner-backup-${ymd(today())}.json`;
@@ -744,5 +884,5 @@
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
   // small hook for automated tests
-  window.__planner = { ink, makeICS, devotionEvent, streakEnding, get tasks() { return tasks; } };
+  window.__planner = { ink, stickers, makeICS, devotionEvent, streakEnding, get tasks() { return tasks; } };
 })();
