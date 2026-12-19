@@ -107,7 +107,7 @@
     if ((m = h.match(/^d\/(\d{4}-\d{2}-\d{2})$/))) return { type: 'day', key: m[1] };
     return { type: 'day', key: ymd(today()) };
   }
-  const inkKey = () => `${view.type[0]}:${view.key}`;
+  const inkKey = () => `p2-${view.type[0]}:${view.key}`; // p2 = full-screen page layout
 
   function render() {
     view = parseRoute();
@@ -116,7 +116,6 @@
     else if (view.type === 'month') c.innerHTML = monthView(parseYmd(view.key + '-01'));
     else c.innerHTML = dayView(parseYmd(view.key));
     renderTabs();
-    $('#page').scrollTop = 0;
     ink.load(inkKey());
   }
   window.addEventListener('hashchange', render);
@@ -174,7 +173,9 @@
       heat += `<a href="#d/${k}" class="${cls}" aria-label="${k}"></a>`;
     }
     const best = bestStreak();
-    const badges = MILESTONES.map((n) => `<span class="badge ${best >= n ? 'got' : ''}">${best >= n ? '★ ' : ''}${n} days</span>`).join('');
+    const nextGoal = MILESTONES.find((n) => n > best);
+    const badges = MILESTONES.filter((n) => best >= n).slice(-3).map((n) => `<span class="badge got">★ ${n} days</span>`).join('')
+      + (nextGoal ? `<span class="badge">next: ${nextGoal} days</span>` : '');
 
     return `
       <header class="ph">
@@ -184,13 +185,15 @@
       </header>
       <section class="year-grid">${minis}</section>
       <section class="year-bottom">
-        <div class="card"><h3>Goals for ${y} <span class="hint">write here ✎</span></h3><div class="lines" style="min-height:26cqw"></div></div>
         <div class="card">
-          <h3>Devotion garden ✿</h3>
-          <div class="stats"><div><b>${count}</b>mornings in ${y}</div><div><b>${currentStreak()}</b>day streak</div><div><b>${best}</b>best streak</div></div>
+          <div class="garden-top">
+            <h3>Devotion garden ✿</h3>
+            <div class="stats"><span><b>${count}</b>mornings</span><span><b>${currentStreak()}</b>day streak</span><span><b>${best}</b>best</span></div>
+            <div class="badges">${badges}</div>
+          </div>
           <div class="heat">${heat}</div>
-          <div class="badges">${badges}</div>
         </div>
+        <div class="card"><h3>Goals for ${y} <span class="hint">write here ✎</span></h3><div class="lines"></div></div>
       </section>`;
   }
 
@@ -214,12 +217,14 @@
       <header class="ph">
         <div><div class="kicker">monthly</div><h1 class="title">${MONTHS[m]} <a href="#y/${y}" style="color:var(--ink-soft);font-weight:500">${y}</a></h1></div>
         <div class="pager"><a href="#m/${ym(prev)}" aria-label="Previous month">‹</a><a href="#m/${ym(next)}" aria-label="Next month">›</a></div>
-        <span class="washi" style="background:repeating-linear-gradient(90deg,var(--sage) 0 1.4cqw,#e7f0e0 1.4cqw 2.8cqw)"></span>
+        <span class="washi" style="background:repeating-linear-gradient(90deg,var(--sage) 0 calc(1.3 * var(--u)),#e7f0e0 calc(1.3 * var(--u)) calc(2.6 * var(--u)))"></span>
       </header>
-      <section class="month-grid">${cells}</section>
-      <section class="month-bottom">
-        <div class="card"><h3>This month's focus</h3><div class="lines"></div></div>
-        <div class="card"><h3>Notes & doodles</h3><div class="dots"></div></div>
+      <section class="month-wrap">
+        <div class="month-grid">${cells}</div>
+        <div class="month-side">
+          <div class="card"><h3>This month's focus</h3><div class="lines"></div></div>
+          <div class="card"><h3>Notes & doodles</h3><div class="dots"></div></div>
+        </div>
       </section>`;
   }
 
@@ -265,20 +270,16 @@
     const done = devoDone(k);
     const streak = done ? streakEnding(d) : (k === t ? currentStreak() : 0);
     return `
-      <header class="ph">
-        <div class="day-head">
-          <div class="day-num">${d.getDate()}</div>
-          <div>
-            <div class="kicker">${WEEKDAYS[d.getDay()].toLowerCase()}${k === t ? ' · today ♡' : ''}</div>
-            <div class="crumbs" style="font-size:2.4cqw;font-family:var(--serif);font-weight:600;color:var(--ink)">
-              <a href="#m/${ym(d)}">${MONTHS[d.getMonth()]}</a><a href="#y/${d.getFullYear()}">${d.getFullYear()}</a>
-            </div>
-          </div>
+      <header class="day-top">
+        <div class="day-num">${d.getDate()}</div>
+        <div class="day-title">
+          <div class="kicker">${WEEKDAYS[d.getDay()].toLowerCase()}${k === t ? ' · today ♡' : ''}</div>
+          <div class="crumbs"><a href="#m/${ym(d)}">${MONTHS[d.getMonth()]}</a><a href="#y/${d.getFullYear()}">${d.getFullYear()}</a></div>
         </div>
+        <nav class="week-strip">${strip}</nav>
         <div class="pager"><a href="#d/${ymd(prev)}" aria-label="Previous day">‹</a><a href="#d/${ymd(next)}" aria-label="Next day">›</a></div>
-        <span class="washi" style="background:repeating-linear-gradient(90deg,var(--lav) 0 1.4cqw,#eee9f8 1.4cqw 2.8cqw)"></span>
+        <span class="washi" style="background:repeating-linear-gradient(90deg,var(--lav) 0 calc(1.3 * var(--u)),#eee9f8 calc(1.3 * var(--u)) calc(2.6 * var(--u)))"></span>
       </header>
-      <nav class="week-strip">${strip}</nav>
       <section class="day-grid">
         <div class="col">
           <div class="card devo ${done ? 'done' : ''}">
@@ -289,16 +290,17 @@
             </div>
             <div class="streak"><b>${streak}</b>day streak</div>
           </div>
-          <div class="card">
+          <div class="card todo-card">
             <h3>To do <span class="hint">${list.filter((x) => x.done).length}/${list.length}</span></h3>
             <ul class="todos" id="todos">${todos || ''}</ul>
             <div class="add-todo"><span>+</span><input id="new-todo" type="text" placeholder="add a to-do… (write with Pencil or type)" enterkeyhint="done"></div>
+            <div class="lines"></div>
           </div>
-          <div class="card"><h3>Notes <span class="hint">scribble away ✎</span></h3><div class="lines" style="min-height:40cqw"></div></div>
+          <div class="card notes-card"><h3>Notes <span class="hint">scribble away ✎</span></h3><div class="lines"></div></div>
         </div>
         <div class="col">
-          <div class="card"><h3>Schedule</h3><div class="schedule">${hours}</div></div>
-          <div class="card"><h3>Grateful for ♡</h3><div class="lines" style="min-height:16cqw"></div></div>
+          <div class="card sched-card"><h3>Schedule</h3><div class="schedule">${hours}</div></div>
+          <div class="card grat-card"><h3>Grateful for ♡</h3><div class="lines"></div></div>
         </div>
       </section>`;
   }
@@ -307,10 +309,9 @@
   const content = $('#content');
   const findTask = (li) => (tasks[view.key] || []).find((x) => x.id === li.dataset.id);
   function rerenderKeepScroll() {
-    const st = $('#page').scrollTop;
-    const c = $('#content');
-    c.innerHTML = dayView(parseYmd(view.key));
-    $('#page').scrollTop = st;
+    const st = ($('#todos') || {}).scrollTop || 0;
+    $('#content').innerHTML = dayView(parseYmd(view.key));
+    if ($('#todos')) $('#todos').scrollTop = st;
     ink.resize();
   }
 
@@ -371,15 +372,15 @@
     const bctx = base.getContext('2d'), lctx = live.getContext('2d');
     let strokes = [], key = null, loadToken = 0;
     let undoStack = [], redoStack = [];
-    let cur = null, W = 1, dpr = 1;
+    let cur = null, W = 1, H = 1, M = 1, dpr = 1;
     let saveTimer = null;
-    const SIZES = { pen: [0.0011, 0.0019, 0.0032], hl: [0.008, 0.013, 0.02] };
-    const Q = 10000; // points are stored as integers relative to page width
+    const SIZES = { pen: [0.0016, 0.0027, 0.0045], hl: [0.011, 0.018, 0.028] }; // relative to the page's shorter side
+    const Q = 10000; // points are stored as integers: x relative to page width, y to page height
 
     function resize() {
-      const w = sheet.clientWidth, h = Math.max(sheet.scrollHeight, page.clientHeight);
+      const w = sheet.clientWidth, h = sheet.clientHeight;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = w;
+      W = w; H = h; M = Math.min(w, h);
       for (const c of [base, live]) {
         c.style.width = w + 'px'; c.style.height = h + 'px';
         c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
@@ -389,29 +390,29 @@
     function drawStroke(ctx, s) {
       const p = s.p, n = p.length / 3;
       if (!n) return;
-      const sc = W * dpr / Q;
+      const sx = W * dpr / Q, sy = H * dpr / Q;
       ctx.save();
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       ctx.strokeStyle = s.c; ctx.fillStyle = s.c;
       if (s.t === 'hl') {
         ctx.globalAlpha = 0.32;
         ctx.globalCompositeOperation = 'multiply';
-        ctx.lineWidth = s.w * W * dpr;
-        ctx.beginPath(); ctx.moveTo(p[0] * sc, p[1] * sc);
-        for (let i = 1; i < n; i++) ctx.lineTo(p[i * 3] * sc, p[i * 3 + 1] * sc);
-        if (n === 1) ctx.lineTo(p[0] * sc + 0.1, p[1] * sc);
+        ctx.lineWidth = s.w * M * dpr;
+        ctx.beginPath(); ctx.moveTo(p[0] * sx, p[1] * sy);
+        for (let i = 1; i < n; i++) ctx.lineTo(p[i * 3] * sx, p[i * 3 + 1] * sy);
+        if (n === 1) ctx.lineTo(p[0] * sx + 0.1, p[1] * sy);
         ctx.stroke();
       } else {
-        const lw = (pr) => s.w * W * dpr * (0.45 + (pr / 100) * 1.1);
-        if (n === 1) { ctx.beginPath(); ctx.arc(p[0] * sc, p[1] * sc, lw(p[2]) / 2, 0, Math.PI * 2); ctx.fill(); }
+        const lw = (pr) => s.w * M * dpr * (0.45 + (pr / 100) * 1.1);
+        if (n === 1) { ctx.beginPath(); ctx.arc(p[0] * sx, p[1] * sy, lw(p[2]) / 2, 0, Math.PI * 2); ctx.fill(); }
         // smooth with midpoints, width follows pencil pressure
-        let px = p[0] * sc, py = p[1] * sc;
+        let px = p[0] * sx, py = p[1] * sy;
         for (let i = 1; i < n; i++) {
-          const x = p[i * 3] * sc, y = p[i * 3 + 1] * sc;
+          const x = p[i * 3] * sx, y = p[i * 3 + 1] * sy;
           const mx = (px + x) / 2, my = (py + y) / 2;
           ctx.beginPath();
           ctx.lineWidth = lw((p[(i - 1) * 3 + 2] + p[i * 3 + 2]) / 2);
-          const prevMid = i === 1 ? [px, py] : [(p[(i - 2) * 3] * sc + px) / 2, (p[(i - 2) * 3 + 1] * sc + py) / 2];
+          const prevMid = i === 1 ? [px, py] : [(p[(i - 2) * 3] * sx + px) / 2, (p[(i - 2) * 3 + 1] * sy + py) / 2];
           ctx.moveTo(prevMid[0], prevMid[1]);
           ctx.quadraticCurveTo(px, py, mx, my);
           if (i === n - 1) ctx.lineTo(x, y);
@@ -456,7 +457,7 @@
     const point = (e) => {
       const r = sheet.getBoundingClientRect();
       const pr = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
-      return [Math.round((e.clientX - r.left) / W * Q), Math.round((e.clientY - r.top) / W * Q), Math.round(pr * 100)];
+      return [Math.round((e.clientX - r.left) / W * Q), Math.round((e.clientY - r.top) / H * Q), Math.round(pr * 100)];
     };
     let downTarget = null, downTime = 0, moved = 0, startPt = null, suppressClickUntil = 0, erasing = null;
 
@@ -521,7 +522,7 @@
     }, true);
 
     function eraseAt(pt) {
-      const r = 120; // ~1.2% of page width
+      const r = 130; // ~1.3% of the page
       const keep = strokes.filter((s) => {
         const p = s.p;
         for (let i = 0; i < p.length; i += 3) if (Math.abs(p[i] - pt[0]) < r && Math.abs(p[i + 1] - pt[1]) < r) return false;
