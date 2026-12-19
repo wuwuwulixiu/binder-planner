@@ -35,7 +35,18 @@
     tool: 'pen', color: '#3d3540', size: 1,
     fingerDraw: false,
   }, store.get('settings', {}));
+  let checks = store.get('checks', {});      // handwritten rows ticked: { 'YYYY-MM-DD': { slot: true } }
   const saveTasks = () => store.set('tasks', tasks);
+  const saveChecks = () => store.set('checks', checks);
+  const SLOTS = 10;
+  function slotted(k) {
+    const list = tasks[k] || [];
+    const used = new Set(list.filter((x) => x.slot != null).map((x) => x.slot));
+    let changed = false;
+    for (const x of list) if (x.slot == null) { let i = 0; while (used.has(i)) i++; x.slot = i; used.add(i); changed = true; }
+    if (changed) saveTasks();
+    return list;
+  }
   const saveDevotion = () => store.set('devotion', devotion);
   const saveSettings = () => store.set('settings', settings);
 
@@ -156,7 +167,7 @@
         if (d.getMonth() !== m) { days += '<span></span>'; continue; }
         const k = ymd(d);
         const cls = [k === t && 'today', devoDone(k) && 'dev', (tasks[k] || []).length && 'has'].filter(Boolean).join(' ');
-        days += `<a href="#d/${k}" class="${cls}">${d.getDate()}</a>`;
+        days += `<a href="#d/${k}" class="${cls}"><span>${d.getDate()}</span></a>`;
       }
       minis += `<div class="mini"><a class="mini-title" href="#m/${y}-${pad(m + 1)}">${MONTHS[m]}</a><div class="mini-grid">${days}</div></div>`;
     }
@@ -252,14 +263,28 @@
       strip += `<a href="#d/${xk}" class="${xk === k ? 'sel' : ''} ${xk === t ? 'today' : ''} ${devoDone(xk) ? 'dev' : ''}">${WEEKDAYS[x.getDay()].slice(0, 3)}<b>${x.getDate()}</b></a>`;
     }
     const list = tasks[k] || [];
-    const todos = list.map((x) => `
+    // Fixed checkbox rows: write on a row with the Pencil, or tap Aa to type (typed ones get reminders).
+    const bySlot = {};
+    for (const x of slotted(k)) bySlot[x.slot] = x;
+    const nRows = Math.max(SLOTS, ...list.map((x) => x.slot + 1));
+    const hand = checks[k] || {};
+    let todos = '';
+    for (let i = 0; i < nRows; i++) {
+      const x = bySlot[i];
+      todos += x ? `
       <li class="todo ${x.done ? 'done' : ''}" data-id="${x.id}">
         <input type="checkbox" ${x.done ? 'checked' : ''} aria-label="Done">
-        <input class="txt" type="text" value="${esc(x.text)}" aria-label="To-do">
+        <input class="txt" type="text" value="${esc(x.text)}" placeholder="type a to-do…" aria-label="To-do" enterkeyhint="done">
         <input class="time" type="time" value="${x.time || ''}" aria-label="Time">
         <button class="ic" data-act="cal" title="Add to Apple Calendar with a reminder">${ICON.cal}</button>
         <button class="ic" data-act="del" title="Delete">${ICON.del}</button>
-      </li>`).join('');
+      </li>` : `
+      <li class="todo blank ${hand[i] ? 'done' : ''}" data-slot="${i}">
+        <input type="checkbox" class="hand" ${hand[i] ? 'checked' : ''} aria-label="Done">
+        <span class="line"></span>
+        <button class="ic aa" data-act="type" title="Type a to-do on this line">Aa</button>
+      </li>`;
+    }
 
     let hours = '';
     for (let h = 6; h <= 22; h++) {
@@ -292,10 +317,8 @@
             <div class="streak"><b>${streak}</b>day streak</div>
           </div>
           <div class="card todo-card">
-            <h3>To do <span class="hint">${list.filter((x) => x.done).length}/${list.length}</span></h3>
-            <ul class="todos" id="todos">${todos || ''}</ul>
-            <div class="add-todo"><span>+</span><input id="new-todo" type="text" placeholder="add a to-do… (write with Pencil or type)" enterkeyhint="done"></div>
-            <div class="lines"></div>
+            <h3>To do <span class="hint">write on a line, or tap Aa to type</span></h3>
+            <ul class="todos" id="todos" style="--rows:${nRows}">${todos}</ul>
           </div>
           <div class="card notes-card"><h3>Notes <span class="hint">scribble away ✎</span></h3><div class="lines"></div></div>
         </div>
@@ -318,7 +341,7 @@
 
   content.addEventListener('click', (e) => {
     if (e.target.closest('#devo-tick')) { toggleDevotion(view.key); rerenderKeepScroll(); return; }
-    const btn = e.target.closest('.todo .ic');
+    const btn = e.target.closest('.todo:not(.blank) .ic');
     if (btn) {
       const li = btn.closest('.todo'); const task = findTask(li);
       if (!task) return;
@@ -330,10 +353,24 @@
         addTaskToCalendar(view.key, task);
       }
     }
+    const aa = e.target.closest('.todo.blank .aa');
+    if (aa) {
+      const slot = +aa.closest('.todo').dataset.slot;
+      const task = { id: uid(), text: '', done: false, time: '', slot };
+      (tasks[view.key] = tasks[view.key] || []).push(task);
+      rerenderKeepScroll();
+      const inp = $(`.todo[data-id="${task.id}"] .txt`); if (inp) inp.focus();
+    }
   });
   content.addEventListener('change', (e) => {
     const li = e.target.closest('.todo');
     if (!li) return;
+    if (li.classList.contains('blank') && e.target.type === 'checkbox') {
+      const c = checks[view.key] = checks[view.key] || {};
+      if (e.target.checked) c[li.dataset.slot] = true; else delete c[li.dataset.slot];
+      if (!Object.keys(c).length) delete checks[view.key];
+      saveChecks(); li.classList.toggle('done', e.target.checked); return;
+    }
     const task = findTask(li); if (!task) return;
     if (e.target.type === 'checkbox') { task.done = e.target.checked; saveTasks(); rerenderKeepScroll(); }
     else if (e.target.classList.contains('time')) { task.time = e.target.value; sortDay(view.key); saveTasks(); rerenderKeepScroll(); scheduleNotifications(); }
@@ -354,8 +391,13 @@
       const inp = $('#new-todo'); if (inp) inp.focus();
     } else if (e.target.classList.contains('txt')) e.target.blur();
   });
-  // Apple Scribble often commits text without an Enter key, so also add on blur.
+  // A typed row left empty goes back to being a handwriting line.
   content.addEventListener('focusout', (e) => {
+    const li = e.target.classList && e.target.classList.contains('txt') && e.target.closest('.todo');
+    if (li && !e.target.value.trim()) {
+      const task = findTask(li);
+      if (task) { tasks[view.key] = tasks[view.key].filter((x) => x !== task); if (!tasks[view.key].length) delete tasks[view.key]; saveTasks(); setTimeout(rerenderKeepScroll, 0); }
+    }
     if (e.target.id === 'new-todo' && e.target.value.trim()) {
       (tasks[view.key] = tasks[view.key] || []).push({ id: uid(), text: e.target.value.trim(), done: false, time: '' });
       e.target.value = '';
@@ -890,7 +932,7 @@
     const inkData = {};
     for (const k of keys) inkData[k] = await inkDB.get(k);
     stickers.flush();
-    const data = { app: 'binder-planner', version: 1, savedAt: new Date().toISOString(), tasks, devotion, settings, ink: inkData };
+    const data = { app: 'binder-planner', version: 1, savedAt: new Date().toISOString(), tasks, devotion, settings, checks, ink: inkData };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const name = `planner-backup-${ymd(today())}.json`;
     const file = new File([blob], name, { type: 'application/json' });
@@ -901,7 +943,7 @@
     try {
       const data = JSON.parse(await file.text());
       if (data.app !== 'binder-planner') throw new Error('not a planner backup');
-      tasks = data.tasks || {}; devotion = data.devotion || {}; Object.assign(settings, data.settings || {});
+      tasks = data.tasks || {}; devotion = data.devotion || {}; checks = data.checks || {}; saveChecks(); Object.assign(settings, data.settings || {});
       saveTasks(); saveDevotion(); saveSettings();
       await inkDB.clear();
       for (const [k, v] of Object.entries(data.ink || {})) await inkDB.set(k, v);

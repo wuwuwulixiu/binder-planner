@@ -8,7 +8,7 @@ A cute, minimal, binder-style planner for **iPad + Apple Pencil**. Free, no acco
 - **Stickers:** tap the sticker button for cute stickers, word labels ("blessed", "today ♡", "you got this!"…), sticky notes you can type or write on, and washi tape. Drag them with your finger. With the Pencil, tap a sticker to pick it and then drag it, or press and hold one to pick it up. Twist the corner knob to resize or rotate.
 - **Binder look:** rings, coloured month tabs on the side, washi tape and lined/dotted paper.
 - **Morning devotion tick** on every day, with your streak, a year-long “devotion garden” and milestone badges at 3, 7, 14, 21, 30, 50, 100, 200 and 365 days.
-- **To-do list** per day. Type it, or write straight into the box with Apple Pencil (iPad's Scribble turns it into text). Add a time and it shows in the day's schedule and on the month calendar.
+- **To-do list** per day: 10 checkbox lines. Write on a line with Apple Pencil and tick it, or tap **Aa** to type one (typed to-dos can get a time and a Calendar reminder). Add a time and it shows in the day's schedule and on the month calendar.
 - **Apple Calendar + reminders:** every to-do has a 📅 button that adds it to Apple Calendar with an alert. In ⚙ Settings, “Add daily reminder to Apple Calendar” creates a repeating morning devotion event with an alert, so your iPad reminds you even when the planner is closed.
 - **Backup / restore** of everything (including handwriting) in ⚙ Settings.
 
