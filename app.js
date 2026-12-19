@@ -380,7 +380,7 @@
 
     function resize() {
       const w = sheet.clientWidth, h = sheet.clientHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 3);
       W = w; H = h; M = Math.min(w, h);
       for (const c of [base, live]) {
         c.style.width = w + 'px'; c.style.height = h + 'px';
@@ -409,9 +409,23 @@
       for (let i = 0; i < n; i++) pts.push([p[i * 3] * sx, p[i * 3 + 1] * sy, p[i * 3 + 2] / 100]);
       if (n === 1) pts.push([pts[0][0] + 0.2, pts[0][1] + 0.2, pts[0][2]]);
       const size = s.w * M * dpr;
+      // Fill gaps between far-apart samples with a Catmull-Rom curve, so fast strokes stay round and never crack.
+      const step = Math.max(1.5, size * 0.35);
+      const smooth = [pts[0]];
+      for (let i = 1; i < pts.length; i++) {
+        const p0 = pts[Math.max(0, i - 2)], p1 = pts[i - 1], p2 = pts[i], p3 = pts[Math.min(pts.length - 1, i + 1)];
+        const k = Math.min(24, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+        for (let j = 1; j <= k; j++) {
+          const t = j / k, t2 = t * t, t3 = t2 * t;
+          const cr = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+          smooth.push(j === k ? p2 : [cr(p0[0], p1[0], p2[0], p3[0]), cr(p0[1], p1[1], p2[1], p3[1]), p1[2] + (p2[2] - p1[2]) * t]);
+        }
+      }
+      pts.length = 0; pts.push(...smooth);
       const opts = s.t === 'hl'
         ? { size: size, thinning: 0, smoothing: 0.6, streamline: 0.6, simulatePressure: false, last: done }
-        : { size: size * 1.6, thinning: s.pr ? 0.6 : 0.5, smoothing: 0.62, streamline: 0.42, simulatePressure: !s.pr, last: done,
+        : { size: size * 1.6, thinning: s.pr ? 0.42 : 0.35, smoothing: 0.5, streamline: 0.3, simulatePressure: !s.pr, last: done,
+            easing: (t) => Math.sin((t * Math.PI) / 2),
             start: { taper: 0, cap: true }, end: { taper: 0, cap: true } };
       const path = outlinePath(window.PerfectFreehand.getStroke(pts, opts));
       if (done) Object.defineProperties(s, { _path: { value: path, writable: true, configurable: true }, _tag: { value: tag, writable: true, configurable: true } });
@@ -422,9 +436,10 @@
       const path = strokePath(s, !live);
       if (!path) return;
       ctx.save();
-      ctx.fillStyle = s.c;
+      ctx.fillStyle = s.c; ctx.strokeStyle = s.c;
       if (s.t === 'hl') { ctx.globalAlpha = 0.32; ctx.globalCompositeOperation = 'multiply'; }
       ctx.fill(path, 'nonzero');
+      if (s.t !== 'hl') { ctx.lineWidth = 0.6 * dpr; ctx.lineJoin = 'round'; ctx.stroke(path); } // soft anti-aliased edge
       ctx.restore();
     }
     function redraw() {
@@ -461,18 +476,29 @@
     const wantsInk = (e) => e.pointerType === 'pen' || (settings.fingerDraw && e.isPrimary);
     const point = (e) => {
       const r = sheet.getBoundingClientRect();
-      const pr = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
+      let pr = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
+      // gently smooth Pencil pressure so the line width never jumps
+      pr = lastPr == null ? pr : lastPr * 0.65 + pr * 0.35; lastPr = pr;
       return [Math.round((e.clientX - r.left) / W * Q), Math.round((e.clientY - r.top) / H * Q), Math.round(pr * 100)];
     };
-    let rafPending = false, downTarget = null, downTime = 0, moved = 0, startPt = null, suppressClickUntil = 0, erasing = null;
+    let rafPending = false, holdTimer = null, lastPr = null, lastEv = null, downTarget = null, downTime = 0, moved = 0, startPt = null, suppressClickUntil = 0, erasing = null;
 
     sheet.addEventListener('pointerdown', (e) => {
       if (!wantsInk(e) || e.target.closest(NO_INK)) return;
       e.preventDefault();
       try { sheet.setPointerCapture(e.pointerId); } catch {}
-      downTarget = e.target.closest('a, button');
-      downTime = performance.now(); moved = 0;
+      downTarget = e.target.closest('a, button, .stk');
+      downTime = performance.now(); moved = 0; lastPr = null; lastEv = null;
       const pt = point(e); startPt = pt;
+      // Press and hold the Pencil on a sticker to pick it up.
+      clearTimeout(holdTimer);
+      const stk = e.target.closest('.stk');
+      if (stk) holdTimer = setTimeout(() => {
+        if ((cur || erasing) && moved < 60) {
+          cur = null; erasing = null; drawLive(); downTarget = null;
+          stickers.beginDrag(stk, lastEv || e);
+        }
+      }, 420);
       if (settings.tool === 'eraser') { erasing = { before: strokes, removed: false }; eraseAt(pt); return; }
       const t = settings.tool === 'hl' ? 'hl' : 'pen';
       cur = { t, c: settings.color, w: SIZES[t][settings.size], pr: e.pointerType === 'pen', p: pt.slice() };
@@ -480,6 +506,8 @@
     });
     sheet.addEventListener('pointermove', (e) => {
       if (!cur && !erasing) return;
+      if (cur || erasing) e.preventDefault();
+      lastEv = e;
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
       for (const ev of (evs.length ? evs : [e])) {
         const pt = point(ev);
@@ -492,14 +520,16 @@
       if (cur && !rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; drawLive(); }); }
     });
     const end = () => {
+      clearTimeout(holdTimer);
       if (!cur && !erasing) return;
-      const quickTap = moved < 60 && performance.now() - downTime < 350;
+      const quickTap = moved < 70 && performance.now() - downTime < 380;
       if (quickTap && downTarget) {
-        // A quick Pencil tap on a link or button just follows it — no pop-ups.
+        // A quick Pencil tap acts like a finger tap: follow the link, press the button, or pick the sticker.
         cur = null; drawLive();
         if (erasing) { strokes = erasing.before; erasing = null; redraw(); }
         const el = downTarget; downTarget = null;
-        el.click();
+        if (el.classList.contains('stk')) stickers.select(el.dataset.id);
+        else el.click();
         return;
       }
       suppressClickUntil = performance.now() + 450;
@@ -520,7 +550,9 @@
       if (stylus || settings.fingerDraw) e.preventDefault();
     }, { passive: false });
     sheet.addEventListener('touchmove', (e) => {
-      if (cur || erasing) e.preventDefault();
+      if (e.target.closest(NO_INK)) return;
+      const stylus = [...e.touches].some((t) => t.touchType === 'stylus');
+      if (cur || erasing || stylus) e.preventDefault();
     }, { passive: false });
     document.addEventListener('click', (e) => {
       if (e.isTrusted && performance.now() < suppressClickUntil && sheet.contains(e.target)) { e.preventDefault(); e.stopPropagation(); }
@@ -601,19 +633,23 @@
       const knob = e.target.closest('.stk-knob');
       if (e.target.closest('.stk-del')) return;                  // handled by click
       if (e.target.closest('textarea')) { select(el.dataset.id); return; } // type / Scribble
-      if (e.pointerType === 'pen' && !knob) return;              // Pencil writes over stickers
+      // Pencil writes over stickers, unless the sticker is picked (selected): then it moves it.
+      if (e.pointerType === 'pen' && !knob && el.dataset.id !== selected) return;
       e.stopPropagation(); e.preventDefault();
+      beginDrag(el, e, !!knob);
+    });
+    function beginDrag(el, e, knob = false) {
       const x = find(el.dataset.id); if (!x) return;
       // bring to front
       items = items.filter((i) => i !== x).concat(x); layer.appendChild(el);
       select(x.id);
       const r = sheet.getBoundingClientRect();
       const cx = r.left + x.x * r.width, cy = r.top + x.y * r.height;
-      drag = { x, el, id: e.pointerId, knob: !!knob, sx: e.clientX, sy: e.clientY, x0: x.x, y0: x.y, w0: x.w, r0: x.r, cx, cy,
+      drag = { x, el, id: e.pointerId, knob, sx: e.clientX, sy: e.clientY, x0: x.x, y0: x.y, w0: x.w, r0: x.r, cx, cy,
         d0: Math.hypot(e.clientX - cx, e.clientY - cy) || 1, a0: Math.atan2(e.clientY - cy, e.clientX - cx), W: r.width, H: r.height };
       try { layer.setPointerCapture(e.pointerId); } catch {}
-    });
-    layer.addEventListener('pointermove', (e) => {
+    }
+    document.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
       const x = drag.x;
       if (drag.knob) {
@@ -628,8 +664,8 @@
       place(drag.el, x);
     });
     const endDrag = (e) => { if (drag && e.pointerId === drag.id) { drag = null; persist(); } };
-    layer.addEventListener('pointerup', endDrag);
-    layer.addEventListener('pointercancel', endDrag);
+    document.addEventListener('pointerup', endDrag);
+    document.addEventListener('pointercancel', endDrag);
     layer.addEventListener('click', (e) => {
       const del = e.target.closest('.stk-del'); if (!del) return;
       const id = del.closest('.stk').dataset.id;
@@ -665,14 +701,14 @@
       const b = e.target.closest('button[data-kind]'); if (!b) return;
       const ref = b.dataset.kind === 'art' ? b.dataset.ref : +b.dataset.ref;
       add(b.dataset.kind, ref); toggleTray(false);
-      toast('Drag it with your finger · twist the corner to resize ✿');
+      toast('Drag it with your finger or Pencil · twist the corner knob to resize ✿');
     });
     document.addEventListener('pointerdown', (e) => {
       if (!tray.hidden && !e.target.closest('#tray, #sticker-btn')) toggleTray(false);
     }, true);
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
-    return { load, flush, toggleTray };
+    return { load, flush, toggleTray, select, beginDrag };
   })();
 
   // ---------------------------------------------------------------- toolbar

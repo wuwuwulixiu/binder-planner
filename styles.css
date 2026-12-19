@@ -67,7 +67,8 @@ input, textarea { -webkit-user-select: text; user-select: text; font: inherit; c
   box-shadow: -3px 0 0 #f4eee6, -6px 0 0 #efe7dd, 0 6px 18px -8px rgba(0,0,0,.2);
   container-type: size;
 }
-.sheet { position: absolute; inset: 0; }
+.sheet { position: absolute; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
+.todos, .sheet-dialog, .tray { touch-action: pan-y; }
 .content {
   --u: 1cqmin; /* one size unit: 1% of the page's shorter side */
   position: absolute; inset: 0; z-index: 1;
